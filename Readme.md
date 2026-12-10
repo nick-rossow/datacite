@@ -10,6 +10,14 @@
 - Integrate with DataCite API for DOI management.
 
 ---
+## Spreadsheet Columns
+```
+first name | last name | orcid | project title | producer 1 | producer 1 ror | producer 2 | producer 2 ror | url | doi (optional)
+```
+- If DOI is blank, `--prefix` is required.
+- `publication_year` must be an integer.
+
+---
 ## Changes required
   - Change append_suffix_to_url line 65 logic as needed for your use case. This is what sets the URL of the DOI 
   - Change User-Agent - line 71 - to your contact email.
@@ -46,7 +54,10 @@ python3 create_DOI_v4.py metadata.xlsx --auth APN.REPO:<redacted> --api-url http
 | `--prefix` | Repository prefix (required when DOI is blank to auto-generate suffix). |
 | `--append-suffix-to-url` | Append `"?wdt_column_filter[5]=" + DOI suffix` to the landing page URL. If DOI is provided, append pre-publish; if minted, PATCH after creation. |
 | `--event` | DOI state: `draft`, `publish`, or `register` (default: `draft`). |
-| `--preflight` | Run a safe authentication check (`GET /clients/<REPO_ID>`) that does **not** create a DOI (disabled by default). |
+| `--publication-year` | Year the voucher was awarded|
+| `--related-item-title` | the name of the voucher round (RAiD title) |
+| `--related-item-pub-year` | year of the voucher round |
+| `--related-item-identifier` | full RAiD URL |
 
 ---
 
@@ -62,7 +73,6 @@ project title | first name | last name | funder 1 | funder 1 ror | funder 2 | fu
 - If DOI is blank, `--prefix` is required.
 
 ---
-
 ## Notes
 - Test in `https://api.test.datacite.org/dois` with **TEST credentials/prefix** first.
 - **Production DOIs are permanent.**
