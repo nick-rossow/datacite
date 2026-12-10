@@ -1,6 +1,13 @@
 import unittest
 
-from create_DOI_v5 import append_suffix_to_url, build_contributors, build_creators
+import math
+
+from create_DOI_v5 import (
+    append_suffix_to_url,
+    build_contributors,
+    build_creators,
+    publish_doi,
+)
 
 
 class BuildCreatorsTests(unittest.TestCase):
@@ -68,6 +75,26 @@ class BuildCreatorsTests(unittest.TestCase):
             url,
             "https://example.org/project?view=all&wdt_column_filter[5]=10.1234/example",
         )
+
+    def test_missing_names_are_skipped_with_a_result_tuple(self):
+        result = publish_doi(
+            {
+                "project title": "Test project",
+                "first name": math.nan,
+                "last name": "",
+                "doi": "10.1234/example",
+            },
+            dry_run=True,
+            api_url="https://example.org/dois",
+            username="repository",
+            password="password",
+            append_suffix_flag=False,
+            prefix=None,
+            event="draft",
+            publication_year=2026,
+        )
+
+        self.assertEqual(result, (None, None))
 
 
 if __name__ == "__main__":
