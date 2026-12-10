@@ -52,10 +52,14 @@ python3 create_DOI_v4.py metadata.xlsx --auth APN.REPO:<redacted> --api-url http
 
 ## Spreadsheet Columns
 ```
-title | Creator | Publisher | publication_year | url | doi (optional)
+project title | first name | last name | funder 1 | funder 1 ror | funder 2 | funder 2 ror | doi (optional)
 ```
+- `Funder 1` and `Funder 1 ROR` define the first organizational creator.
+- Additional creators can be added with numbered columns such as `Funder 2` and `Funder 2 ROR`.
+- ROR values may be full URLs or IDs; IDs are converted to `https://ror.org/<id>`.
+- The spreadsheet values are sent to DataCite in the `creators` field.
+- When no funder columns contain a value, the existing Phenomics Australia creator is used.
 - If DOI is blank, `--prefix` is required.
-- `publication_year` must be an integer.
 
 ---
 
