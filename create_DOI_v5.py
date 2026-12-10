@@ -1,12 +1,12 @@
  
 # =============================================================================
-# Script: create_DOI_v4.py
+# Script: create_DOI_v5.py
 # Changed format for input file to match Twishi's spreadsheet.
 # Purpose:
 #   Automate DOI creation or update via the DataCite REST API from a spreadsheet,
 #   and WRITE BACK the resulting DOI to the input file (Excel/CSV) per row.
 # Usage:
-#   python create_DOI_v4.py <input_file> --auth <repo_id:password> \
+#   python create_DOI_v5.py <input_file> --auth <repo_id:password> \
 #     --publication-year <year> --related-item-title <title> \
 #     --related-item-pub-year <year> --related-item-identifier <url> [options]
 # Required Arguments:
@@ -59,7 +59,7 @@ REQUIRED_FIELDS = ["project title", "first name", "last name"]
 CREATOR = "Phenomics Australia"
 CREATOR_ROR = "https://ror.org/0201hm243"
 PUBLISHER = "Phenomics Australia"
-base_url = "https://phenomicsaustralia.org.au/project"
+BASE_URL = "https://phenomicsaustralia.org.au/project"
 
 # Fixed text to place before DOI suffix when appending to the URL
 URL_SUFFIX_PREFIX = "?wdt_column_filter[5]="
@@ -68,41 +68,49 @@ URL_SUFFIX_PREFIX = "?wdt_column_filter[5]="
 VALID_EVENTS = {"draft", "publish", "register"}
 
 # Default User-Agent (can be overridden via env var DATACITE_USER_AGENT or --user-agent)
-DEFAULT_USER_AGENT = os.environ.get("DATACITE_USER_AGENT", "create_DOI_v4/1.0 (mailto:nick.rossow@anu.edu.au)")
+DEFAULT_USER_AGENT = os.environ.get("DATACITE_USER_AGENT", "create_DOI_v5/1.0 (mailto:nick.rossow@anu.edu.au)")
+
+
+def clean_text(value) -> str:
+    """Return a stripped string, treating missing values as empty."""
+    if value is None or pd.isna(value):
+        return ""
+    return str(value).strip()
+
+
+def normalize_ror(value) -> Optional[str]:
+    """Return a full ROR URL when a ROR value is present."""
+    ror = clean_text(value)
+    if not ror:
+        return None
+    return ror if ror.startswith("https://") else f"https://ror.org/{ror}"
 
 
 def build_creators(metadata) -> list[dict]:
     """Build DataCite creators from optional Funder spreadsheet columns."""
-    creator_keys = []
-    for key in metadata:
-        if not isinstance(key, str):
-            continue
-        match = re.fullmatch(r"funder (\d+)", key)
-        if match:
-            creator_keys.append((int(match.group(1) or 0), key))
-
     creators = []
-    for _, key in sorted(creator_keys):
-        name = metadata.get(key)
-        if name is None or pd.isna(name) or not str(name).strip():
+    funder_columns = (
+        (int(match.group(1)), key)
+        for key in metadata
+        if isinstance(key, str)
+        if (match := re.fullmatch(r"funder (\d+)", key))
+    )
+
+    for number, key in sorted(funder_columns):
+        name = clean_text(metadata.get(key))
+        if not name:
             continue
 
         creator = {
-            "name": str(name).strip(),
+            "name": name,
             "nameType": "Organizational",
         }
-        number = re.fullmatch(r"funder (\d+)", key).group(1)
-        ror_key = f"funder {number} ror"
-        ror = metadata.get(ror_key)
-        if ror is None or pd.isna(ror) or not str(ror).strip():
-            ror = metadata.get(f"funder_{number}_ror")
-
-        if ror is not None and not pd.isna(ror) and str(ror).strip():
-            ror_value = str(ror).strip()
-            if not ror_value.startswith("https://"):
-                ror_value = f"https://ror.org/{ror_value}"
+        ror = normalize_ror(metadata.get(f"funder {number} ror"))
+        if not ror:
+            ror = normalize_ror(metadata.get(f"funder_{number}_ror"))
+        if ror:
             creator["affiliation"] = [{
-                "affiliationIdentifier": ror_value,
+                "affiliationIdentifier": ror,
                 "affiliationIdentifierScheme": "ROR",
             }]
 
@@ -121,18 +129,64 @@ def build_creators(metadata) -> list[dict]:
     }]
 
 
+def build_contributors(metadata) -> list[dict]:
+    """Build the researcher and producer contributors from spreadsheet fields."""
+    contributors = []
+
+    first_name = clean_text(metadata.get("first name"))
+    last_name = clean_text(metadata.get("last name"))
+    name = f"{last_name}, {first_name}".strip()
+    if name.strip(", "):
+        researcher = {
+            "nameType": "Personal",
+            "contributorType": "Researcher",
+            "name": name,
+        }
+        orcid = normalize_orcid(metadata.get("orcid"))
+        if orcid:
+            researcher["nameIdentifiers"] = [{
+                "nameIdentifier": orcid,
+                "nameIdentifierScheme": "ORCID",
+                "schemeURI": "https://orcid.org",
+            }]
+        contributors.append(researcher)
+
+    for number in (1, 2):
+        name = clean_text(metadata.get(f"producer {number}"))
+        if not name:
+            continue
+
+        producer = {
+            "nameType": "Organizational",
+            "contributorType": "Producer",
+            "name": name,
+        }
+        ror = normalize_ror(metadata.get(f"producer {number} ror"))
+        if ror:
+            producer["nameIdentifiers"] = [{
+                "nameIdentifier": ror,
+                "nameIdentifierScheme": "ROR",
+                "schemeURI": "https://ror.org",
+            }]
+        contributors.append(producer)
+
+    return contributors
+
+
+def normalize_orcid(value) -> Optional[str]:
+    """Return a full ORCID URL when an ORCID value is present."""
+    orcid = clean_text(value)
+    if not orcid:
+        return None
+    return orcid if orcid.startswith("https://") else f"https://orcid.org/{orcid}"
+
+
 def validate_metadata(metadata):
     """Validate required fields."""
     missing_fields = [field for field in REQUIRED_FIELDS if not metadata.get(field)]
     if missing_fields:
         return False, f"Missing required fields: {', '.join(missing_fields)}"
     return True, None
-
-
-def normalize_dataframe_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Convert all column names to lowercase for case-insensitive access."""
-    df.columns = df.columns.str.lower()
-    return df
 
 
 def extract_doi_suffix(doi: Optional[str]) -> Optional[str]:
@@ -209,21 +263,17 @@ def publish_doi(
         return None, None
 
     # DOI field handling (omit if blank/NaN)
-    doi_value = metadata.get("doi")
-    if pd.isna(doi_value) or str(doi_value).strip() == "":
-        doi_value = None
-    else:
-        doi_value = str(doi_value).strip()
+    doi_value = clean_text(metadata.get("doi")) or None
 
-    url_for_payload = base_url
+    url_for_payload = BASE_URL
 
     # If DOI provided and we want to append suffix, do it pre-publish
     if append_suffix_flag and doi_value:
         raw_suffix = extract_doi_suffix(doi_value)
         if raw_suffix:
             full_suffix = build_full_suffix(raw_suffix)
-            url_for_payload = append_suffix_to_url(base_url, full_suffix)
-            print(f"Appended full suffix '{full_suffix}' to URL: '{base_url}' -> '{url_for_payload}'")
+            url_for_payload = append_suffix_to_url(BASE_URL, full_suffix)
+            print(f"Appended full suffix '{full_suffix}' to URL: '{BASE_URL}' -> '{url_for_payload}'")
 
     # Build minimal valid DataCite attributes
     attributes = {
@@ -254,63 +304,7 @@ def publish_doi(
         "url": url_for_payload,
     }
 
-    contributors = []
-
-    # ---- Personal Researcher contributor (existing behaviour) ----
-    first_name = str(metadata.get("first name", "")).strip() if metadata.get("first name") is not None else ""
-    last_name = str(metadata.get("last name", "")).strip() if metadata.get("last name") is not None else ""
-
-    contrib_name = f"{last_name}, {first_name}".strip()
-    if contrib_name.strip(", "):
-        researcher = {
-            "nameType": "Personal",
-            "contributorType": "Researcher",
-            "name": contrib_name,
-        }
-
-        orcid = metadata.get("orcid")
-        if orcid and pd.notna(orcid) and str(orcid).strip():
-            orcid_value = str(orcid).strip()
-            if not orcid_value.startswith("https://"):
-                orcid_value = f"https://orcid.org/{orcid_value}"
-            researcher["nameIdentifiers"] = [
-                {
-                    "nameIdentifier": orcid_value,
-                    "nameIdentifierScheme": "ORCID",
-                    "schemeURI": "https://orcid.org",
-                }
-            ]
-
-        contributors.append(researcher)
-
-
-    # ---------------- Producers (NEW MULTI SUPPORT) ----------------
-    for i in [1, 2]:
-        producer_key = f"producer {i}"
-        ror_key = f"producer {i} ror"
-
-        producer = metadata.get(producer_key)
-        if producer and pd.notna(producer) and str(producer).strip():
-            prod = {
-                "nameType": "Organizational",
-                "contributorType": "Producer",
-                "name": str(producer).strip(),
-            }
-
-            producer_ror = metadata.get(ror_key)
-            if producer_ror and pd.notna(producer_ror) and str(producer_ror).strip():
-                ror_val = str(producer_ror).strip()
-                if not ror_val.startswith("https://"):
-                    ror_val = f"https://ror.org/{ror_val}"
-                prod["nameIdentifiers"] = [{
-                    "nameIdentifier": ror_val,
-                    "nameIdentifierScheme": "ROR",
-                    "schemeURI": "https://ror.org"}]
-
-            contributors.append(prod)
-
-
-    # Attach contributors if any exist
+    contributors = build_contributors(metadata)
     if contributors:
         attributes["contributors"] = contributors
         
@@ -348,11 +342,10 @@ def publish_doi(
 
         if response.status_code == 201:
             # Success — work out the DOI we should write back
-            resp_json = {}
             try:
                 resp_json = response.json()
-            except Exception:
-                pass
+            except requests.exceptions.JSONDecodeError:
+                resp_json = {}
             minted_doi = (
                 (resp_json.get("data", {}) or {}).get("id")
                 or (resp_json.get("data", {}) or {}).get("attributes", {}).get("doi")
@@ -368,7 +361,7 @@ def publish_doi(
                     raw_suffix = extract_doi_suffix(minted_doi)
                     if raw_suffix:
                         full_suffix = build_full_suffix(raw_suffix)
-                        updated_url = append_suffix_to_url(base_url, full_suffix)
+                        updated_url = append_suffix_to_url(BASE_URL, full_suffix)
                         print(f"Minted DOI: {minted_doi}. Appending full suffix '{full_suffix}' to URL and PATCHing...")
                         patch_payload = {"data": {"id": minted_doi, "type": "dois", "attributes": {"url": updated_url}}}
                         base = api_url.rstrip("/")
@@ -381,9 +374,9 @@ def publish_doi(
                             logging.info(f"Updated URL for DOI {minted_doi} to {updated_url}")
                         else:
                             logging.error(f"Failed to update URL for DOI {minted_doi}: {patch_resp.status_code} {patch_resp.text}")
-                except Exception as e:
-                    print(f"Error handling minted DOI URL update: {e}")
-                    logging.error(f"Error handling minted DOI URL update: {e}")
+                except requests.exceptions.RequestException as error:
+                    print(f"Error handling minted DOI URL update: {error}")
+                    logging.error(f"Error handling minted DOI URL update: {error}")
             return True, minted_doi
 
         else:
@@ -486,7 +479,7 @@ def main():
 
     
     # Normalize column names to lowercase for case-insensitive access
-    df = normalize_dataframe_columns(df)
+    df.columns = df.columns.str.lower()
 
     # Ensure a 'doi' column exists for write-back
     if 'doi' not in df.columns:
